@@ -12,7 +12,7 @@ export async function onRequestPost({request,env}){
     }
     const char=resolveCharacter(data.character,env?.CHARACTER);
     const signal=AbortSignal.timeout(26000);
-    const fetcher=env?.FETCH||globalThis.fetch;
+    const fetcher=env?.FETCH||((u,i)=>globalThis.fetch(u,i));
 
     let encodedId;
     if(data.resume){

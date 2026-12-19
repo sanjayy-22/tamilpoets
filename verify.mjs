@@ -128,6 +128,12 @@ try{
   assert.equal((await cfConnect({request:cfPost('connect',{offer_sdp:offer,resume:'abc.forged'}),env:cfEnv})).status,409);
   assert.equal((await cfConnect({request:cfPost('connect',{offer_sdp:offer,resume:c1.handle,character:'thiruvalluvar'}),env:cfEnv})).status,200);
   assert.equal((await cfRelease({request:cfPost('release',{handle:c1.handle}),env:cfEnv})).status,200);
+  // Regression guard: Cloudflare Workers compatibility date 2025-12-01 rejects redirect:'error'.
+  let seenRedirect=null;
+  const redirEnv={...cfEnv,FETCH:async(u,i)=>{seenRedirect=i.redirect;return new Response('',{status:302,headers:{Location:'https://evil.example'}})}};
+  const redirRes=await cfConnect({request:cfPost('connect',{offer_sdp:offer,character:'thiruvalluvar'}),env:redirEnv});
+  assert.equal(seenRedirect,'manual');
+  assert.equal(redirRes.status,502);
   const clientKey='browser-test-credential-9876';
   const cfPostKey=(path,body,key)=>new Request(cfOrigin+'/'+path,{
     method:'POST',

@@ -93,10 +93,19 @@ export async function callGoogle(fetcher,step,url,body,secretKey,signal){
   const headers={'Content-Type':'application/json'};
   if(secretKey)headers['x-goog-api-key']=secretKey;
   let res;
-  try{res=await fetcher(url,{method:'POST',headers,body:JSON.stringify(body),redirect:'error',signal})}
-  catch(e){
-    console.error('[live] '+step+' network error:',e?.name||'',e?.message||'');
-    throw Object.assign(new Error('Could not reach Google during '+step+'. Check your network and try again.'),{status:502});
+  try{
+    // Cloudflare Workers requires compatibility flag fetch_redirect_error for redirect:'error'.
+    // Use redirect:'manual' and reject 3xx responses explicitly so API keys are never forwarded.
+    res=await fetcher(url,{method:'POST',headers,body:JSON.stringify(body),redirect:'manual',signal});
+  }catch(e){
+    const rawDetail=[e?.name,e?.message].filter(Boolean).join(': ');
+    const safeDetail=rawDetail.replace(/[A-Za-z0-9_-]{32,}/g,'[redacted]').slice(0,180);
+    console.error('[live] '+step+' network error:',safeDetail);
+    throw Object.assign(new Error('Could not reach Google during '+step+'.'+(safeDetail?' ('+safeDetail+')':' Check your network and try again.')),{status:502});
+  }
+  if(res.status>=300&&res.status<400){
+    console.error('[live] '+step+' unexpected redirect: HTTP '+res.status);
+    throw Object.assign(new Error('Google returned an unexpected redirect during '+step+'.'),{status:502});
   }
   const data=await res.json().catch(()=>({}));
   if(!res.ok){
