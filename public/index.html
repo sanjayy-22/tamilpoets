@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="studio" content="LOCAL_SESSION">
+<meta name="character" content="CHAR_ID">
+<title>CHAR_TITLE</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="studio.css">
+<script defer src="/characters/CHAR_ID/face.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<main id="stage" aria-label="CHAR_TITLE animated portrait">
+  <img id="art" alt="CHAR_ALT" src="/characters/CHAR_ID/portrait.png">
+  <canvas id="picture" width="756" height="1344" role="img" aria-label="CHAR_TITLE"></canvas>
+  <nav id="switcher" aria-label="Choose character">
+    <a class="avatar" data-char="thiruvalluvar" href="/?c=thiruvalluvar" title="Thiruvalluvar" aria-label="Thiruvalluvar">
+      <img src="/characters/thiruvalluvar/portrait.png" alt="">
+    </a>
+    <a class="avatar" data-char="bharathiyar" href="/?c=bharathiyar" title="Bharathiyar" aria-label="Bharathiyar">
+      <img src="/characters/bharathiyar/portrait.png" alt="">
+    </a>
+  </nav>
+  <div id="err" role="alert" hidden></div>
+  <button id="mic" type="button" aria-label="Start live listening" aria-pressed="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <g class="ic-mic"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-4 0h8"/></g>
+      <rect class="ic-stop" x="7" y="7" width="10" height="10" rx="2"/>
+    </svg>
+  </button>
+</main>
+</body>
+</html>

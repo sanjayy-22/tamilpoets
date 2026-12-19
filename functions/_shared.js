@@ -1,0 +1,91 @@
+import {errorInfo} from './_characters.js';
+
+export const SECURITY_HEADERS={
+  'Cache-Control':'no-store',
+  'X-Content-Type-Options':'nosniff',
+  'Referrer-Policy':'no-referrer',
+  'Permissions-Policy':'camera=(), geolocation=(), microphone=(self)',
+  'Content-Security-Policy':"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+};
+
+export function json(data,status=200){
+  return new Response(JSON.stringify(data),{
+    status,
+    headers:{...SECURITY_HEADERS,'Content-Type':'application/json'}
+  });
+}
+
+export function apiKey(env){
+  return String(env?.GEMINI_API_KEY||env?.GOOGLE_API_KEY||'').trim();
+}
+
+export async function readJsonPost(request){
+  const url=new URL(request.url);
+  const origin=request.headers.get('Origin');
+  const fetchSite=request.headers.get('Sec-Fetch-Site');
+  const ctype=request.headers.get('Content-Type')||'';
+  if(origin!==url.origin||fetchSite==='cross-site'||!ctype.toLowerCase().includes('application/json')){
+    throw Object.assign(new Error('Same-origin JSON request required.'),{status:403});
+  }
+  const text=await request.text();
+  if(text.length>64000)throw Object.assign(new Error('Request too large.'),{status:413});
+  try{return text?JSON.parse(text):{}}
+  catch{throw Object.assign(new Error('Invalid request.'),{status:400})}
+}
+
+const enc=new TextEncoder();
+const toB64Url=bytes=>{
+  let bin='';for(const b of new Uint8Array(bytes))bin+=String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+};
+const fromB64Url=str=>{
+  const norm=str.replace(/-/g,'+').replace(/_/g,'/');
+  const bin=atob(norm+'==='.slice((norm.length+3)%4));
+  const out=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);
+  return out;
+};
+
+async function hmacKey(secret){
+  return crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
+}
+
+export async function signHandle(encodedId,secret){
+  const key=await hmacKey(secret);
+  const sig=await crypto.subtle.sign('HMAC',key,enc.encode(encodedId));
+  return encodedId+'.'+toB64Url(sig);
+}
+
+export async function verifyHandle(handle,secret){
+  if(typeof handle!=='string')return null;
+  const dot=handle.lastIndexOf('.');
+  if(dot<=0)return null;
+  const encodedId=handle.slice(0,dot);
+  const sigPart=handle.slice(dot+1);
+  if(!encodedId||!sigPart)return null;
+  try{
+    const key=await hmacKey(secret);
+    const ok=await crypto.subtle.verify('HMAC',key,fromB64Url(sigPart),enc.encode(encodedId));
+    return ok?encodedId:null;
+  }catch{return null}
+}
+
+export async function callGoogle(fetcher,step,url,body,secretKey,signal){
+  const headers={'Content-Type':'application/json'};
+  if(secretKey)headers['x-goog-api-key']=secretKey;
+  let res;
+  try{res=await fetcher(url,{method:'POST',headers,body:JSON.stringify(body),redirect:'error',signal})}
+  catch(e){
+    console.error('[live] '+step+' network error:',e?.name||'',e?.message||'');
+    throw Object.assign(new Error('Could not reach Google during '+step+'. Check your network and try again.'),{status:502});
+  }
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok){
+    const reason=data?.error?.details?.find(d=>d.reason)?.reason;
+    const msg=data?.error?.message||'';
+    console.error('[live] '+step+' failed: HTTP '+res.status,reason||'',msg);
+    const info=errorInfo(res.status,reason,msg);
+    throw Object.assign(new Error(info.message),{status:info.status});
+  }
+  return data;
+}
