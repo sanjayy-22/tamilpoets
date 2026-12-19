@@ -34,7 +34,7 @@ async function post(path,data={},signal){
 
 const stage=el('stage'), pic=el('picture'), paint=pic.getContext('2d',{alpha:false}), art=el('art'), mic=el('mic'), errBox=el('err');
 let studio, scene, rig, bodyTime=0, mode='idle', ready=false, current=null, epoch=0, prev=0, drawOnce=true, errTimer=0;
-let userLang='auto', userVoice='Charon', keySource='none';
+let userLang='ta', userVoice='Charon', keySource='none';
 
 function setMicState(state,label){
   clearTimeout(errTimer);
