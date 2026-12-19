@@ -84,7 +84,20 @@ try{
   assert.match(calls[5].body.system_instruction,/Thiruvalluvar/);
   await send('release',{handle:tvRes.handle});
   assert.equal((await (await send('key',{key:''})).json()).ready,false);
-  console.log('PASS  Local server: characters, URL switching, personas, path safety, .env, WebRTC and reconnection');
+  const keySend=(path,data={},key=fakeSecret)=>fetch(root+'/'+path,{method:'POST',headers:{'Origin':root,'x-studio':uiKey,'x-gemini-key':key,'Content-Type':'application/json'},body:JSON.stringify(data)});
+  const noEnvStatus=await (await keySend('status',{})).json();
+  assert.equal(noEnvStatus.ready,true);assert.equal(noEnvStatus.keySource,'browser');
+  const ownKeyCalls=calls.length;
+  const ownKeyRes=await (await keySend('connect',{offer_sdp:offer,character:'thiruvalluvar'})).json();
+  assert.equal(ownKeyRes.answer_sdp,offer);
+  assert.equal(calls.length,ownKeyCalls+3);
+  assert.equal(calls[ownKeyCalls].headers['x-goog-api-key'],fakeSecret);
+  assert.ok(!JSON.stringify(ownKeyRes).includes(fakeSecret));
+  assert.equal((await keySend('connect',{offer_sdp:offer,resume:ownKeyRes.handle})).status,200);
+  await send('release',{handle:ownKeyRes.handle});
+  assert.equal((await keySend('status',{},'bad key with spaces')).status,400);
+  assert.equal((await (await keySend('status',{},'')).json()).ready,false);
+  console.log('PASS  Local server: characters, URL switching, personas, path safety, .env, WebRTC, reconnection and browser-supplied keys');
 
   // Cloudflare Pages Functions verification (stateless HMAC resume + origin guard)
   const cfOrigin='https://tamilpoets.pages.dev';
@@ -115,7 +128,26 @@ try{
   assert.equal((await cfConnect({request:cfPost('connect',{offer_sdp:offer,resume:'abc.forged'}),env:cfEnv})).status,409);
   assert.equal((await cfConnect({request:cfPost('connect',{offer_sdp:offer,resume:c1.handle,character:'thiruvalluvar'}),env:cfEnv})).status,200);
   assert.equal((await cfRelease({request:cfPost('release',{handle:c1.handle}),env:cfEnv})).status,200);
-  console.log('PASS  Cloudflare Pages Functions: index rewrite, CORS/origin guard, HMAC stateless resume');
+  const clientKey='browser-test-credential-9876';
+  const cfPostKey=(path,body,key)=>new Request(cfOrigin+'/'+path,{
+    method:'POST',
+    headers:{'Origin':cfOrigin,'Content-Type':'application/json','x-gemini-key':key},
+    body:JSON.stringify(body)
+  });
+  const browserStatus=await (await cfStatus({request:cfPostKey('status',{},clientKey),env:cfEnv})).json();
+  assert.equal(browserStatus.ready,true);assert.equal(browserStatus.keySource,'browser');
+  const browserCalls=calls.length;
+  const browserConnect=await (await cfConnect({request:cfPostKey('connect',{offer_sdp:offer,character:'thiruvalluvar'},clientKey),env:cfEnv})).json();
+  assert.equal(browserConnect.answer_sdp,offer);
+  assert.equal(calls[browserCalls].headers['x-goog-api-key'],clientKey);
+  assert.ok(!JSON.stringify(browserConnect).includes(clientKey));
+  assert.equal((await cfConnect({request:cfPostKey('connect',{offer_sdp:offer,resume:browserConnect.handle},clientKey),env:cfEnv})).status,200);
+  assert.equal((await cfConnect({request:cfPostKey('connect',{offer_sdp:offer,resume:browserConnect.handle},'other-browser-credential-0000'),env:cfEnv})).status,409);
+  assert.equal((await cfStatus({request:cfPostKey('status',{},'short'),env:cfEnv})).status,400);
+  const cfEnvNoKey={ASSETS:cfEnv.ASSETS,FETCH:mockFetch,CHARACTER:'bharathiyar'};
+  const noKeyStatus=await (await cfStatus({request:cfPostKey('status',{},''),env:cfEnvNoKey})).json();
+  assert.equal(noKeyStatus.ready,false);assert.equal(noKeyStatus.keySource,'none');
+  console.log('PASS  Cloudflare Pages Functions: index rewrite, CORS/origin guard, HMAC stateless resume, browser-supplied keys');
 
   // Test speech animation & full-body loop for BOTH characters
   for(const id of Object.keys(CHARACTERS)){

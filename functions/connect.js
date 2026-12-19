@@ -3,8 +3,8 @@ import {apiKey,callGoogle,json,readJsonPost,signHandle,verifyHandle} from './_sh
 
 export async function onRequestPost({request,env}){
   try{
-    const secret=apiKey(env);
-    if(!secret)return json({error:'Set GEMINI_API_KEY in Cloudflare Pages Variables and Secrets.'},401);
+    const secret=apiKey(env,request);
+    if(!secret)return json({error:'Add your Gemini API key in Settings (gear icon), or set GEMINI_API_KEY on the server.'},401);
     const data=await readJsonPost(request);
     const offer=data.offer_sdp;
     if(typeof offer!=='string'||!offer.startsWith('v=0')||!offer.includes('m=audio')||offer.includes('m=video')){

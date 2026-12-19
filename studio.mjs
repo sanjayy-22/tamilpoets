@@ -71,15 +71,15 @@ export function createStudio({request=globalThis.fetch,key=(process.env.GEMINI_A
     }
     return data;
   }
-  async function connect(data,signal){
-    if(!secret)throw fail(401,'Add your Gemini API key first.');
+  async function connect(data,signal,key){
+    if(!key)throw fail(401,'Add your Gemini API key first.');
     if(busy)throw fail(409,'Please wait for the current connection attempt to finish.');
     const offer=data.offer_sdp;
     if(typeof offer!=='string'||!offer.startsWith('v=0')||!offer.includes('m=audio')||offer.includes('m=video'))throw fail(400,'This studio requires an audio-only WebRTC offer.');
     const char=resolveCharacter(data.character);
     busy=true;
     try{
-      const k=secret;
+      const k=key;
       let current=active;
       if(data.resume){
         if(!current||data.resume!==current.handle)throw fail(409,'The session expired. Start a new conversation.');
@@ -95,7 +95,6 @@ export function createStudio({request=globalThis.fetch,key=(process.env.GEMINI_A
       if(!token.auth_token)throw fail(502,'Google did not return a session token.');
       const response=await google('webrtc',path+':webrtc?auth_token='+encodeURIComponent(token.auth_token),{offer_sdp:offer},null,signal);
       if(typeof response.answer_sdp!=='string'||!response.answer_sdp.startsWith('v=0'))throw fail(502,'Google returned no WebRTC audio answer.');
-      if(k!==secret)throw fail(409,'The key changed. Start a fresh conversation.');
       active=current;
       console.log('[live] WebRTC answer received from '+MODEL);
       return {answer_sdp:response.answer_sdp,handle:current.handle};
@@ -140,14 +139,24 @@ export function createStudio({request=globalThis.fetch,key=(process.env.GEMINI_A
       if(req.headers.origin!=='http://'+base||req.headers['x-studio']!==uiKey||req.headers['content-type']!=='application/json')throw fail(403,'Reopen the local studio to continue.');
       let raw='';req.setEncoding('utf8');for await(const chunk of req){raw+=chunk;if(raw.length>64000)throw fail(413,'Request too large.')}
       let data;try{data=JSON.parse(raw)}catch{throw fail(400,'Invalid request.')}
+      const headerKey=(()=>{
+        const value=req.headers['x-gemini-key'];
+        if(value===undefined)return '';
+        const key=String(value).trim();
+        if(!key)return '';
+        if(!/^[!-~]{16,512}$/.test(key))throw fail(400,'Enter a valid Gemini API key without spaces.');
+        return key;
+      })();
       if(pathname==='/key'){
         if(busy)throw fail(409,'End the current connection attempt first.');
         if(typeof data.key!=='string'||(data.key!==''&&!/^[!-~]{16,512}$/.test(data.key)))throw fail(400,'Enter a valid Gemini API key without spaces.');
         secret=data.key;active=null;
       }
+      const requestKey=headerKey||secret;
       if(pathname==='/status'||pathname==='/key'){
         return send(200,{
-          ready:Boolean(secret),
+          ready:Boolean(requestKey),
+          keySource:headerKey?'browser':secret?'server':'none',
           model:MODEL,
           language:resolveLanguage(process.env.GEMINI_LANGUAGE),
           voice:resolveVoice(process.env.GEMINI_VOICE),
@@ -157,7 +166,7 @@ export function createStudio({request=globalThis.fetch,key=(process.env.GEMINI_A
       }
       if(pathname==='/connect'){
         const cancel=new AbortController();res.once('close',()=>{if(!res.writableEnded)cancel.abort()});
-        return send(200,await connect(data,AbortSignal.any([cancel.signal,AbortSignal.timeout(26000)])));
+        return send(200,await connect(data,AbortSignal.any([cancel.signal,AbortSignal.timeout(26000)]),requestKey));
       }
       if(pathname==='/release'){if(active&&data.handle===active.handle)active=null;console.log('[live] session released');return send(200,{ok:true})}
       throw fail(404,'Not found.');

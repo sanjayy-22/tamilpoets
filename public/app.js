@@ -2,6 +2,23 @@
 const el=id=>document.getElementById(id);
 const localToken=document.querySelector('meta[name=studio]').content;
 const activeCharacter=document.querySelector('meta[name=character]')?.content||'bharathiyar';
+const KEY_STORAGE='geminiApiKey';
+const keyStore={
+  get(){
+    try{return localStorage.getItem(KEY_STORAGE)||sessionStorage.getItem(KEY_STORAGE)||''}
+    catch{return ''}
+  },
+  save(key,remember){
+    try{
+      localStorage.removeItem(KEY_STORAGE);
+      sessionStorage.removeItem(KEY_STORAGE);
+      if(key)(remember?localStorage:sessionStorage).setItem(KEY_STORAGE,key);
+    }catch{}
+  },
+  clear(){
+    try{localStorage.removeItem(KEY_STORAGE);sessionStorage.removeItem(KEY_STORAGE)}catch{}
+  }
+};
 for(const link of document.querySelectorAll('#switcher .avatar')){
   if(link.dataset.char===activeCharacter)link.setAttribute('aria-current','page');
   else link.removeAttribute('aria-current');
@@ -9,13 +26,15 @@ for(const link of document.querySelectorAll('#switcher .avatar')){
 async function post(path,data={},signal){
   const headers={'Content-Type':'application/json'};
   if(localToken)headers['x-studio']=localToken;
+  const browserKey=keyStore.get();
+  if(browserKey)headers['x-gemini-key']=browserKey;
   const r=await fetch('/'+path,{method:'POST',headers,body:JSON.stringify(data),signal});
   const d=await r.json();if(!r.ok)throw Error(d.error||'Could not open the voice studio.');return d;
 }
 
 const stage=el('stage'), pic=el('picture'), paint=pic.getContext('2d',{alpha:false}), art=el('art'), mic=el('mic'), errBox=el('err');
 let studio, scene, rig, bodyTime=0, mode='idle', ready=false, current=null, epoch=0, prev=0, drawOnce=true, errTimer=0;
-let userLang='auto', userVoice='Charon';
+let userLang='auto', userVoice='Charon', keySource='none';
 
 function setMicState(state,label){
   clearTimeout(errTimer);
@@ -43,12 +62,18 @@ function setMicState(state,label){
 mic.disabled=true;
 setMicState('idle');
 
-const statusReady=post('status',{character:activeCharacter}).then(d=>{
-  ready=Boolean(d.ready);
-  if(d.language)userLang=d.language;
-  if(d.voice)userVoice=d.voice;
-  console.info('[live] studio ready:',{ready,model:d.model,character:d.character,language:userLang,voice:userVoice});
-}).catch(e=>{console.error('[live] status check failed:',e?.message||e)});
+function refreshStatus(){
+  return post('status',{character:activeCharacter}).then(d=>{
+    ready=Boolean(d.ready);
+    keySource=d.keySource||(ready?'server':'none');
+    if(d.language)userLang=d.language;
+    if(d.voice)userVoice=d.voice;
+    updateKeyStatus();
+    console.info('[live] studio ready:',{ready,source:keySource,model:d.model,character:d.character,language:userLang,voice:userVoice});
+    return d;
+  }).catch(e=>{console.error('[live] status check failed:',e?.message||e)});
+}
+let statusReady=refreshStatus();
 
 function activity(now){
   requestAnimationFrame(activity);
@@ -168,7 +193,8 @@ async function startLive(){
   if(mode==='connecting'||mode==='live'||mode==='reconnecting'){stop();return}
   await statusReady;
   if(!ready){
-    const msg='Add GEMINI_API_KEY to .env and restart Start.cmd.';
+    openSettings();
+    const msg='Add your own Gemini API key to start a live conversation.';
     console.error('[live]',msg);setMicState('error',msg);return;
   }
   if(!navigator.mediaDevices?.getUserMedia||!window.RTCPeerConnection){
@@ -196,6 +222,7 @@ async function startLive(){
 mic.addEventListener('click',()=>{if(rig)startLive()});
 window.addEventListener('keydown',e=>{
   if(!rig)return;
+  if(panel.open||e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement||e.target?.isContentEditable)return;
   if(e.key==='Escape'&&mode!=='idle')stop();
   if((e.key==='p'||e.key==='P')&&mode!=='connecting'&&mode!=='live'&&mode!=='reconnecting'){
     if(mode==='preview')stop();else{mode='preview';epoch=performance.now();drawOnce=true}
@@ -207,3 +234,64 @@ window.addEventListener('keydown',e=>{
   if(e.key===' '){e.preventDefault();startLive()}
 });
 window.addEventListener('pagehide',()=>stop());
+
+// In-app settings: let visitors use their own Gemini API key.
+const settingsBtn=el('settings'), panel=el('settings-panel'), keyInput=el('api-key'), rememberKey=el('remember-key'),
+  keyStatus=el('key-status'), saveKeyBtn=el('key-save'), clearKeyBtn=el('key-clear'), closeSettingsBtn=el('settings-close');
+
+function updateKeyStatus(){
+  if(!keyStatus)return;
+  const stored=keyStore.get();
+  let text;
+  if(stored){
+    text='Using the key saved in this browser.';
+    keyStatus.dataset.state='ok';
+  }else if(keySource==='server'){
+    text='Using the studio’s server key.';
+    delete keyStatus.dataset.state;
+  }else{
+    text='No key yet — live conversation is off.';
+    keyStatus.dataset.state='error';
+  }
+  keyStatus.textContent=text;
+}
+
+function openSettings(){
+  keyInput.value=keyStore.get();
+  try{rememberKey.checked=!sessionStorage.getItem(KEY_STORAGE)}catch{rememberKey.checked=true}
+  updateKeyStatus();
+  if(!panel.open)panel.showModal();
+  setTimeout(()=>keyInput.focus(),0);
+}
+
+settingsBtn.addEventListener('click',openSettings);
+closeSettingsBtn.addEventListener('click',()=>panel.close());
+panel.addEventListener('close',()=>settingsBtn.focus());
+panel.addEventListener('click',e=>{if(e.target===panel)panel.close()});
+
+saveKeyBtn.addEventListener('click',()=>{
+  const key=keyInput.value.trim().replace(/\s+/g,'');
+  if(key&&!/^[!-~]{16,512}$/.test(key)){
+    keyStatus.textContent='That does not look like a Gemini API key.';
+    keyStatus.dataset.state='error';
+    keyInput.focus();
+    return;
+  }
+  keyStore.save(key,rememberKey.checked);
+  if(mode!=='idle')stop();
+  keyInput.value=key;
+  ready=Boolean(key);
+  keyStatus.textContent=key?'Key saved. Checking access…':'Key cleared.';
+  keyStatus.dataset.state=key?'ok':'';
+  statusReady=refreshStatus();
+});
+
+clearKeyBtn.addEventListener('click',()=>{
+  keyStore.clear();
+  if(mode!=='idle')stop();
+  keyInput.value='';
+  ready=keySource==='server';
+  keyStatus.textContent='Key cleared.';
+  delete keyStatus.dataset.state;
+  statusReady=refreshStatus();
+});

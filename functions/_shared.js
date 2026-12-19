@@ -15,8 +15,27 @@ export function json(data,status=200){
   });
 }
 
-export function apiKey(env){
-  return String(env?.GEMINI_API_KEY||env?.GOOGLE_API_KEY||'').trim();
+const KEY_FORMAT=/^[!-~]{16,512}$/;
+
+// Key supplied by the browser through the in-app Settings panel.
+// Returns '' when absent, and rejects values that cannot be an API key.
+export function clientKey(request){
+  const raw=request?.headers?.get?.('x-gemini-key');
+  if(raw===null||raw===undefined)return '';
+  const key=String(raw).trim();
+  if(!key)return '';
+  if(!KEY_FORMAT.test(key))throw Object.assign(new Error('Enter a valid Gemini API key without spaces.'),{status:400});
+  return key;
+}
+
+// Browser key wins; otherwise fall back to the server-side Pages secret.
+export function apiKey(env,request){
+  return clientKey(request)||String(env?.GEMINI_API_KEY||env?.GOOGLE_API_KEY||'').trim();
+}
+
+export function keySource(env,request){
+  if(clientKey(request))return 'browser';
+  return String(env?.GEMINI_API_KEY||env?.GOOGLE_API_KEY||'').trim()?'server':'none';
 }
 
 export async function readJsonPost(request){
